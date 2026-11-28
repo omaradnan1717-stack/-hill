@@ -77,7 +77,8 @@ async function sharedDaily() {
         </form>
       </section>
       <section class="panel">
-        <h2>سجل الصرفيات</h2>
+        <h2>سجل الصرفيات اليومية</h2>
+        ${expenseSearchBox('fundExpenseSearch')}
         <div id="fundRows">${sharedRows(data)}</div>
       </section>
       ${profile.role === 'admin' ? `
@@ -98,6 +99,18 @@ async function sharedDaily() {
     if (openingForm) openingForm.onsubmit = changeOpeningBalance;
     const top = document.getElementById('cloudTopup');
     if (top) top.onsubmit = e => recordFund(e, 'topup');
+    const search = document.getElementById('fundExpenseSearch');
+    const rows = document.getElementById('fundRows');
+    let openDays = new Map();
+    let searching = false;
+    let current = data;
+    rows.haailRefreshExpenseHistory = next => {
+      if (!searching) openDays = expenseOpenDays(rows);
+      current = next;
+      searching = !!expenseSearchText(search.value);
+      rows.innerHTML = sharedRows(current, search.value, openDays);
+    };
+    search.oninput = () => rows.haailRefreshExpenseHistory(current);
     dailyPoll = setInterval(refreshFund, 10000);
   } catch (x) {
     alert(x.message);
@@ -139,7 +152,8 @@ async function refreshFund() {
     const d = await api('/rest/v1/rpc/haail_cash_summary', {});
     if (!document.getElementById('fundTotals')) return;
     document.getElementById('fundTotals').innerHTML = sharedTotals(d);
-    document.getElementById('fundRows').innerHTML = sharedRows(d);
+    const rows = document.getElementById('fundRows');
+    if (rows?.haailRefreshExpenseHistory) rows.haailRefreshExpenseHistory(d);
     document.getElementById('fundSync').textContent =
       'آخر تحديث: ' + new Date().toLocaleTimeString('en-US',{timeZone:'Asia/Baghdad',hour:'2-digit',minute:'2-digit',hour12:true});
   } catch (_) {
@@ -976,11 +990,13 @@ sharedTotals = function (d) {
 };
 
 const legacyDailyRows = sharedRows;
-sharedRows = function (d) {
-  return legacyDailyRows(d.dailyVersion === 2 ? {
-    ...d,
-    entries: d.entries.filter(e => e.date === d.date)
-  } : d);
+sharedRows = function (d, query = '', openDays) {
+  const entries = d.entries || [];
+  // Keep employee history scoped to the same rows shown before this UI change.
+  const visible = profile?.role !== 'admin' && d.dailyVersion === 2
+    ? entries.filter(e => e.date === d.date) : entries;
+  return expenseDayGroups(visible, query, haailToday(),
+    group => legacyDailyRows({ ...d, entries: group }), openDays);
 };
 
 const legacyDailyHTML = reportDailyHTML;
