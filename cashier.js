@@ -18,6 +18,7 @@ function cashierPage() {
   form.oninput=()=>{const t=Number(form.elements.total.value),m=Number(form.elements.master.value),o=Number(form.elements.opening.value),w=Number(form.elements.workerInvoices.value);document.getElementById('cashierNet').textContent=Number.isSafeInteger(t)&&Number.isSafeInteger(m)&&Number.isSafeInteger(o)&&o>=0&&m>=0&&Number.isSafeInteger(w)&&w>=0&&t-m-o>=w?fmt(t-m-o-w):'تحقق من المبالغ';};
   mountMasterReceipts(form);
   mountMasterReceipts(form,"workerInvoices","فواتير العمال");
+  const updateReview = isAdmin ? null : mountCashierRevenueReview(form);
   form.onsubmit=async ev=>{
     ev.preventDefault();
     const f=new FormData(form),cashier=String(f.get('cashier')).trim().replace(/\s+/g,' '),shift=String(f.get('shift')).trim(),date=f.get('date'),total=Number(f.get('total')),master=Number(f.get('master')),opening=Number(f.get('opening')),workerInvoices=Number(f.get('workerInvoices'));
@@ -33,6 +34,7 @@ function cashierPage() {
         form.reset();
         form.oninput();
         status.textContent='تم حفظ المطابقة وترحيل الإيراد ✅';
+        updateReview(date);
         return;
       }
       await refreshAdmin();
@@ -47,6 +49,7 @@ function cashierPage() {
     } catch(error) {
       // Refresh after ambiguous responses: a committed match will block a retry.
       if(isAdmin){try{await refreshAdmin();}catch(_){}}
+      else updateReview(date);
       status.textContent='لم يتم تأكيد الحفظ: '+error.message+' — عند إعادة المحاولة يتم فحص التكرار أولاً.';
     } finally {delete form.dataset.sending;busy(false);}
   };
@@ -118,3 +121,51 @@ function mountMasterReceipts(form,field="master",title="وصولات الماس�
  draw(false);
 }
 
+function mountCashierRevenueReview(form) {
+  const box = document.createElement('section');
+  box.className = 'panel';
+  box.innerHTML = `<h2>إيرادات مطابقاتي المحفوظة</h2>
+    <p class="muted">للاطلاع فقط. يظهر إيراد المطابقات التي سجّلتها من هذا الحساب.</p>
+    <label>تاريخ المراجعة <input type="date" data-review-date></label>
+    <button type="button" data-review-refresh>عرض / تحديث</button>
+    <p data-review-status role="status" aria-live="polite"></p>
+    <div data-review-rows class="scroll"></div>`;
+  form.closest('.panel').after(box);
+  const date = box.querySelector('[data-review-date]');
+  const refresh = box.querySelector('[data-review-refresh]');
+  const status = box.querySelector('[data-review-status]');
+  const list = box.querySelector('[data-review-rows]');
+  date.value = form.elements.date.value;
+  let run = 0;
+  async function review() {
+    const request = ++run;
+    list.replaceChildren();
+    if (!date.value) {
+      refresh.disabled = false;
+      status.textContent = 'اختر تاريخ المراجعة.';
+      return;
+    }
+    refresh.disabled = true;
+    status.textContent = 'جارٍ التحقق من الإيرادات المحفوظة…';
+    try {
+      const rows = await api('/rest/v1/rpc/haail_cashier_revenue_review', {review_date: date.value});
+      if (request !== run || !box.isConnected) return;
+      if (!Array.isArray(rows)) throw Error('الرد غير متوقع');
+      if (!rows.length) {
+        status.textContent = 'ماكو إيراد مطابقة محفوظ من حسابك بهذا التاريخ.';
+        return;
+      }
+      status.textContent = 'عدد المطابقات المحفوظة: ' + rows.length;
+      list.innerHTML = `<table><thead><tr><th>التاريخ</th><th>الكاشير</th><th>الشفت</th><th>نقدي</th><th>ماستر</th><th>الإيراد المرحّل</th></tr></thead>
+        <tbody>${rows.map(row => `<tr><td>${esc(datefmt(row.date))}</td><td>${esc(row.cashier)}</td><td>${esc(row.shift)}</td><td>${fmt(row.cash)}</td><td>${fmt(row.master)}</td><td>${fmt(Number(row.cash) + Number(row.master))}</td></tr>`).join('')}</tbody></table>`;
+    } catch (error) {
+      if (request === run && box.isConnected) status.textContent = 'تعذّر التحقق من الإيرادات. جرّب التحديث مرة ثانية.';
+    } finally {
+      if (request === run) refresh.disabled = false;
+    }
+  }
+  refresh.onclick = review;
+  date.onchange = review;
+  void review();
+  return (savedDate) => { date.value = savedDate; void review(); };
+}
