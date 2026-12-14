@@ -6,7 +6,7 @@ employee=async function(){
  await hillEmployee();
  try{await loadHillPermissions();}catch(e){hillPermissions=null;}
  nav.querySelectorAll('button').forEach(b=>{if(b.textContent.includes('الصرفيات'))b.hidden=!hillPermissions?.expenses;});
- if(hillPermissions?.cashier)nav.insertAdjacentHTML('afterbegin','<button onclick="cashierPage()">مطابقة الكاشير</button>');
+ ensureHillCashierNav(!!hillPermissions?.cashier);
 };
 const hillDaily=sharedDaily;
 sharedDaily=async function(){

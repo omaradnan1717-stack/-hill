@@ -3,14 +3,32 @@
 const renderBeforeCashier = render;
 render = function() {
   renderBeforeCashier();
-  if (profile?.role === 'admin') nav.insertAdjacentHTML('afterbegin','<button onclick="cashierPage()">مطابقة الكاشير</button>');
+  if (profile?.role === 'admin') ensureHillCashierNav();
 };
+function ensureHillCashierNav(allowed = true) {
+  const buttons = [...nav.querySelectorAll('button')].filter(b =>
+    b.hasAttribute('data-hill-cashier') || b.textContent.trim() === 'مطابقة الكاشير' ||
+    b.getAttribute('onclick')?.trim() === 'cashierPage()');
+  if (!allowed) { buttons.forEach(button => button.remove()); return; }
+  let button = buttons.shift();
+  buttons.forEach(extra => extra.remove());
+  if (!button) {
+    button = document.createElement('button');
+    nav.prepend(button);
+  }
+  button.type = 'button';
+  button.setAttribute('data-hill-cashier','');
+  button.removeAttribute('onclick');
+  button.textContent = 'مطابقة الكاشير';
+  button.onclick = () => cashierPage();
+}
 function cashierGroups() {
   return db.entries.filter(e=>e.cashierMatch).map(e=>e.cashierMatch);
 }
 function cashierPage() {
   const isAdmin = profile?.role === 'admin';
   if (!isAdmin && profile?.role !== 'cashier' && !hillPermissions?.cashier) return;
+  ensureHillCashierNav();
   clearInterval(dailyPoll);
   const rows = isAdmin ? cashierGroups().sort((a,b)=>b.date.localeCompare(a.date)) : [];
   app.innerHTML = `<section class="panel"><h2>مطابقة الكاشير</h2><p>الكلي − الماستر − دخول الكاشير − فواتير العمال = الصافي النقدي. الحفظ يرحّل الإيرادين معاً.</p><form id="cashierForm"><div><label>اسم الكاشير</label><input name="cashier" maxlength="100" required list="cashierNames"><datalist id="cashierNames">${[...new Set(rows.map(r=>r.cashier))].map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div><div><label>التاريخ</label><input name="date" type="date" value="${today()}" required></div><div><label>الشفت / رقم الوجبة</label><input name="shift" value="1" maxlength="50" required></div><div><label>المبيعات الكلية (د.ع)</label><input name="total" type="number" min="1" step="1" required></div><div><label>الماستر (د.ع)</label><input name="master" type="number" min="0" step="1" value="0" required></div><div><label>فواتير العمال (د.ع)</label><input name="workerInvoices" type="number" min="0" step="1" value="0" required></div><div><label>دخول الكاشير (د.ع)</label><input name="opening" type="number" min="0" step="1" value="0" required></div><div><label>الصافي النقدي</label><output id="cashierNet" style="display:block;padding:11px;font-weight:bold">—</output></div><button type="submit">حفظ وترحيل المطابقة</button></form><p id="cashierStatus" role="status"></p></section>${isAdmin ? `<section class="panel"><h2>المطابقات المستقلة</h2><div class="scroll"><table><thead><tr><th>التاريخ</th><th>الكاشير</th><th>الشفت</th><th>الكلي</th><th>دخول الكاشير</th><th>فواتير العمال</th><th>صافي النقدي</th><th>ماستر</th><th>إجراء</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${datefmt(r.date)}</td><td>${esc(r.cashier)}</td><td>${esc(r.shift)}</td><td>${fmt(r.total)}</td><td>${fmt(r.opening||0)}</td><td>${fmt(r.workerInvoices||0)}</td><td>${fmt(r.total-r.master-(r.opening||0)-(r.workerInvoices||0))}</td><td>${fmt(r.master)}</td><td><button class="danger" onclick="deleteCashierMatch('${esc(r.id)}')">إلغاء المطابقة</button></td></tr>`).join('')||'<tr><td colspan="9">لا توجد مطابقات</td></tr>'}</tbody></table></div><p class="notice">كل كاشير مستقل. عند وجود أكثر من وجبة لنفس الكاشير في اليوم، استخدم رقم شفت مختلفاً. لا تسجّل هذه المبيعات مرة ثانية يدوياً بالإيرادات. الإلغاء يحذف إيرادي المطابقة معاً.</p></section>` : ''}`;
@@ -121,51 +139,99 @@ function mountMasterReceipts(form,field="master",title="وصولات الماس�
  draw(false);
 }
 
+function hillReviewMonthNow() {
+  const parts = new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Baghdad', year: 'numeric', month: '2-digit'}).formatToParts(new Date());
+  return parts.find(p => p.type === 'year').value + '-' + parts.find(p => p.type === 'month').value;
+}
+function hillReviewMonthDays(month) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return [];
+  const [y,m] = month.split('-').map(Number);
+  if (y < 1) return [];
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const length = [31,leap?29:28,31,30,31,30,31,31,30,31,30,31][m-1];
+  return Array.from({length}, (_,i) => month + '-' + String(i+1).padStart(2,'0'));
+}
+
 function mountCashierRevenueReview(form) {
   const box = document.createElement('section');
   box.className = 'panel';
-  box.innerHTML = `<h2>إيرادات مطابقاتي المحفوظة</h2>
-    <p class="muted">للاطلاع فقط. يظهر إيراد المطابقات التي سجّلتها من هذا الحساب.</p>
-    <label>تاريخ المراجعة <input type="date" data-review-date></label>
-    <button type="button" data-review-refresh>عرض / تحديث</button>
+  box.innerHTML = `<h2>مطابقاتي المحفوظة لهذا الشهر</h2>
+    <p class="muted">للاطلاع فقط. الجدول يعرض المطابقات التي سجّلتها من هذا الحساب، وكل شفت بسطر مستقل.</p>
+    <div class="actions">
+      <label>الشهر <input type="month" data-review-month min="0001-01" max="9999-12"></label>
+      <button type="button" data-review-refresh>تحديث الجدول</button>
+    </div>
     <p data-review-status role="status" aria-live="polite"></p>
     <div data-review-rows class="scroll"></div>`;
   form.closest('.panel').after(box);
-  const date = box.querySelector('[data-review-date]');
+  const month = box.querySelector('[data-review-month]');
   const refresh = box.querySelector('[data-review-refresh]');
   const status = box.querySelector('[data-review-status]');
   const list = box.querySelector('[data-review-rows]');
-  date.value = form.elements.date.value;
-  let run = 0;
-  async function review() {
-    const request = ++run;
-    list.replaceChildren();
-    if (!date.value) {
-      refresh.disabled = false;
-      status.textContent = 'اختر تاريخ المراجعة.';
+  let selected = hillReviewMonthNow(), state = new Map(), run = 0;
+  month.value = selected;
+  function drawDay(body, day, result) {
+    const dateCell = `<th scope="row"><bdi>${esc(datefmt(day))}</bdi></th>`;
+    if (!result || result.failed || !result.rows.length) {
+      const label = !result ? 'جارٍ التحقق…' : result.failed ? 'تعذّر التحقق' : 'ماكو مطابقة';
+      body.innerHTML = `<tr>${dateCell}<td colspan="5">${label}</td></tr>`;
       return;
     }
-    refresh.disabled = true;
-    status.textContent = 'جارٍ التحقق من الإيرادات المحفوظة…';
-    try {
-      const rows = await api('/rest/v1/rpc/haail_cashier_revenue_review', {review_date: date.value});
-      if (request !== run || !box.isConnected) return;
-      if (!Array.isArray(rows)) throw Error('الرد غير متوقع');
-      if (!rows.length) {
-        status.textContent = 'ماكو إيراد مطابقة محفوظ من حسابك بهذا التاريخ.';
-        return;
-      }
-      status.textContent = 'عدد المطابقات المحفوظة: ' + rows.length;
-      list.innerHTML = `<table><thead><tr><th>التاريخ</th><th>الكاشير</th><th>الشفت</th><th>نقدي</th><th>ماستر</th><th>الإيراد المرحّل</th></tr></thead>
-        <tbody>${rows.map(row => `<tr><td>${esc(datefmt(row.date))}</td><td>${esc(row.cashier)}</td><td>${esc(row.shift)}</td><td>${fmt(row.cash)}</td><td>${fmt(row.master)}</td><td>${fmt(Number(row.cash) + Number(row.master))}</td></tr>`).join('')}</tbody></table>`;
-    } catch (error) {
-      if (request === run && box.isConnected) status.textContent = 'تعذّر التحقق من الإيرادات. جرّب التحديث مرة ثانية.';
-    } finally {
-      if (request === run) refresh.disabled = false;
-    }
+    body.innerHTML = result.rows.map(row => `<tr>${dateCell}<td>${esc(row.cashier)}</td><td>${esc(row.shift)}</td><td>${fmt(row.cash)}</td><td>${fmt(row.master)}</td><td>${fmt(Number(row.cash) + Number(row.master))}</td></tr>`).join('');
   }
-  refresh.onclick = review;
-  date.onchange = review;
+  async function review(onlyDay) {
+    const request = ++run;
+    const days = hillReviewMonthDays(selected);
+    const valid = () => request === run && box.isConnected;
+    // An interrupted monthly load must finish checking outstanding days too.
+    const pending = days.filter(day => !onlyDay || day === onlyDay || !state.has(day));
+    if (!onlyDay) state = new Map();
+    for (const day of pending) state.delete(day);
+    list.innerHTML = `<table aria-label="مطابقاتي حسب أيام الشهر"><thead><tr><th scope="col">التاريخ</th><th scope="col">الكاشير</th><th scope="col">الشفت</th><th scope="col">نقدي</th><th scope="col">ماستر</th><th scope="col">الإيراد المرحّل</th></tr></thead>
+      ${days.map(day => `<tbody data-review-day="${day}"></tbody>`).join('')}</table>`;
+    const bodies = new Map([...list.querySelectorAll('[data-review-day]')].map(body => [body.dataset.reviewDay,body]));
+    for (const day of days) drawDay(bodies.get(day),day,state.get(day));
+    refresh.disabled = true;
+    status.textContent = 'جارٍ تحميل مطابقات الشهر…';
+    let next = 0;
+    async function worker() {
+      while (valid() && next < pending.length) {
+        const day = pending[next++];
+        let result;
+        try {
+          const rows = await api('/rest/v1/rpc/haail_cashier_revenue_review', {review_date: day});
+          if (!Array.isArray(rows) || rows.some(row => !row || row.date !== day)) throw Error('الرد غير متوقع');
+          result = {rows};
+        } catch (_) {
+          result = {failed: true};
+        }
+        if (!valid()) return;
+        state.set(day,result);
+        drawDay(bodies.get(day),day,result);
+      }
+    }
+    await Promise.all(Array.from({length: Math.min(5,pending.length)},worker));
+    if (!valid()) return;
+    const results = [...state.values()];
+    const count = results.reduce((sum,result) => sum + (result.rows?.length || 0),0);
+    const failed = results.filter(result => result.failed).length;
+    status.textContent = 'عدد المطابقات المحفوظة: ' + count +
+      (failed ? ' | تعذّر التحقق من ' + failed + ' يوم. اضغط تحديث الجدول للمحاولة من جديد.' : '');
+    refresh.disabled = false;
+  }
+  refresh.onclick = () => void review();
+  month.onchange = () => {
+    if (!hillReviewMonthDays(month.value).length) { month.value = selected; return; }
+    if (month.value === selected) return;
+    selected = month.value;
+    void review();
+  };
   void review();
-  return (savedDate) => { date.value = savedDate; void review(); };
+  return (savedDate) => {
+    const savedMonth = String(savedDate).slice(0,7);
+    if (!hillReviewMonthDays(savedMonth).includes(savedDate)) return;
+    const same = selected === savedMonth;
+    selected = month.value = savedMonth;
+    void review(same ? savedDate : null);
+  };
 }
