@@ -155,18 +155,41 @@ function hillReviewMonthDays(month) {
 function mountCashierRevenueReview(form) {
   const box = document.createElement('section');
   box.className = 'panel';
-  box.innerHTML = `<h2>مطابقاتي المحفوظة لهذا الشهر</h2>
+  box.innerHTML = `<h2>خلاصة مطابقة الكاشير</h2>
     <p class="muted">للاطلاع فقط. الجدول يعرض المطابقات التي سجّلتها من هذا الحساب، وكل شفت بسطر مستقل.</p>
     <div class="actions">
       <label>الشهر <input type="month" data-review-month min="0001-01" max="9999-12"></label>
       <button type="button" data-review-refresh>تحديث الجدول</button>
     </div>
     <p data-review-status role="status" aria-live="polite"></p>
+    <p data-review-totals></p>
     <div data-review-rows class="scroll"></div>`;
-  form.closest('.panel').after(box);
+  const entry = form.closest('.panel');
+  const view = document.createElement('section');
+  view.className = 'panel';
+  view.innerHTML = `<div class="actions" role="group" aria-label="عرض مطابقة الكاشير">
+    <button type="button" data-match-entry aria-pressed="true">تسجيل مطابقة</button>
+    <button type="button" data-match-summary aria-pressed="false" class="light">خلاصة مطابقة الكاشير</button>
+  </div>`;
+  entry.before(view);
+  entry.after(box);
+  const entryButton = view.querySelector('[data-match-entry]');
+  const summaryButton = view.querySelector('[data-match-summary]');
+  function showSummary(show) {
+    entry.hidden = show;
+    box.hidden = !show;
+    entryButton.classList.toggle('light',show);
+    summaryButton.classList.toggle('light',!show);
+    entryButton.setAttribute('aria-pressed',String(!show));
+    summaryButton.setAttribute('aria-pressed',String(show));
+  }
+  entryButton.onclick = () => showSummary(false);
+  summaryButton.onclick = () => showSummary(true);
+  showSummary(false);
   const month = box.querySelector('[data-review-month]');
   const refresh = box.querySelector('[data-review-refresh]');
   const status = box.querySelector('[data-review-status]');
+  const totals = box.querySelector('[data-review-totals]');
   const list = box.querySelector('[data-review-rows]');
   let selected = hillReviewMonthNow(), state = new Map(), run = 0;
   month.value = selected;
@@ -192,6 +215,7 @@ function mountCashierRevenueReview(form) {
     const bodies = new Map([...list.querySelectorAll('[data-review-day]')].map(body => [body.dataset.reviewDay,body]));
     for (const day of days) drawDay(bodies.get(day),day,state.get(day));
     refresh.disabled = true;
+    totals.textContent = '';
     status.textContent = 'جارٍ تحميل مطابقات الشهر…';
     let next = 0;
     async function worker() {
@@ -217,6 +241,11 @@ function mountCashierRevenueReview(form) {
     const failed = results.filter(result => result.failed).length;
     status.textContent = 'عدد المطابقات المحفوظة: ' + count +
       (failed ? ' | تعذّر التحقق من ' + failed + ' يوم. اضغط تحديث الجدول للمحاولة من جديد.' : '');
+    const total = results.flatMap(result => result.rows || []).reduce((sum,row) => ({
+      cash: sum.cash + Number(row.cash), master: sum.master + Number(row.master)
+    }),{cash:0,master:0});
+    totals.textContent = (failed ? 'مجموع الأيام المتاحة' : 'مجموع الشهر') + ': نقدي ' +
+      fmt(total.cash) + ' | ماستر ' + fmt(total.master) + ' | الكلي ' + fmt(total.cash+total.master);
     refresh.disabled = false;
   }
   refresh.onclick = () => void review();
