@@ -184,7 +184,7 @@ function mountCashierRevenueReview(form) {
     summaryButton.setAttribute('aria-pressed',String(show));
   }
   entryButton.onclick = () => showSummary(false);
-  summaryButton.onclick = () => showSummary(true);
+  summaryButton.onclick = () => { showSummary(true); void review(); };
   showSummary(false);
   const month = box.querySelector('[data-review-month]');
   const refresh = box.querySelector('[data-review-refresh]');
@@ -207,8 +207,8 @@ function mountCashierRevenueReview(form) {
     const days = hillReviewMonthDays(selected);
     const valid = () => request === run && box.isConnected;
     // An interrupted monthly load must finish checking outstanding days too.
-    const pending = days.filter(day => !onlyDay || day === onlyDay || !state.has(day));
-    if (!onlyDay) state = new Map();
+    const pending = days;
+    state = new Map();
     for (const day of pending) state.delete(day);
     list.innerHTML = `<table aria-label="مطابقاتي حسب أيام الشهر"><thead><tr><th scope="col">التاريخ</th><th scope="col">الكاشير</th><th scope="col">الشفت</th><th scope="col">نقدي</th><th scope="col">ماستر</th><th scope="col">الإيراد المرحّل</th></tr></thead>
       ${days.map(day => `<tbody data-review-day="${day}"></tbody>`).join('')}</table>`;
@@ -244,7 +244,8 @@ function mountCashierRevenueReview(form) {
     const total = results.flatMap(result => result.rows || []).reduce((sum,row) => ({
       cash: sum.cash + Number(row.cash), master: sum.master + Number(row.master)
     }),{cash:0,master:0});
-    totals.textContent = (failed ? 'مجموع الأيام المتاحة' : 'مجموع الشهر') + ': نقدي ' +
+    if (failed) { totals.textContent = 'الإجمالي غير متاح حتى يكتمل تحميل جميع الأيام. اضغط تحديث الجدول.'; refresh.disabled = false; return; }
+    totals.textContent = 'مجموع الشهر: نقدي ' +
       fmt(total.cash) + ' | ماستر ' + fmt(total.master) + ' | الكلي ' + fmt(total.cash+total.master);
     refresh.disabled = false;
   }
@@ -255,6 +256,9 @@ function mountCashierRevenueReview(form) {
     selected = month.value;
     void review();
   };
+  const refreshVisible = () => { if (box.isConnected && !box.hidden && document.visibilityState === 'visible') void review(); };
+  document.addEventListener('visibilitychange', refreshVisible);
+  const timer = setInterval(() => { if (!box.isConnected) { clearInterval(timer); document.removeEventListener('visibilitychange', refreshVisible); return; } if (!refresh.disabled) refreshVisible(); }, 60000);
   void review();
   return (savedDate) => {
     const savedMonth = String(savedDate).slice(0,7);
