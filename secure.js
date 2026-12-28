@@ -1382,11 +1382,12 @@ sharedDaily = async function() {
       uploading = true;
       form.querySelector('button[type=submit]').disabled = true;
       status.textContent = 'جارٍ رفع وحفظ الفاتورة… لا تغلق الصفحة.';
+      const prepared=typeof haailPrepareReceiptImage==='function'?await haailPrepareReceiptImage(file,mime):{body:file,mime,size:file.size};
       const invoiceId = crypto.randomUUID();
-      const objectPath = session.user.id + '/' + invoiceId + '.' + mimeExtensions[mime];
-      await storageRequest('object/' + bucket + '/' + objectPath, {method:'POST',headers:{'Content-Type':mime,'x-upsert':'false'},body:file});
+      const objectPath = session.user.id + '/' + invoiceId + '.' + mimeExtensions[prepared.mime];
+      await storageRequest('object/' + bucket + '/' + objectPath, {method:'POST',headers:{'Content-Type':prepared.mime,'x-upsert':'false'},body:prepared.body});
       uploadedPath = objectPath;
-      const record = {id:invoiceId,party_id:partyId,invoice_number:String(data.get('invoice_number') || '').trim(),invoice_date:date,amount,note:String(data.get('invoice_note') || '').trim(),object_path:objectPath,original_name:file.name,mime_type:mime,size_bytes:file.size};
+      const record = {id:invoiceId,party_id:partyId,invoice_number:String(data.get('invoice_number') || '').trim(),invoice_date:date,amount,note:String(data.get('invoice_note') || '').trim(),object_path:objectPath,original_name:file.name,mime_type:prepared.mime,size_bytes:prepared.size};
       metadataAttempted = true;
       try {
         await api('/rest/v1/haail_invoices',record);
