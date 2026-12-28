@@ -503,6 +503,33 @@ sharedTotals = function (d) {
     totalsBeforeOpening(d);
 };
 
+// Format only the opening-balance input. Keep the API payload an integer.
+function openingBalanceDigits(value) {
+  const raw = String(value ?? '').trim()
+    .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+  if (!/^[0-9,٬\s]*$/.test(raw)) return null;
+  return raw.replace(/[,٬\s]/g, '');
+}
+function formatOpeningBalance(value) {
+  const digits = openingBalanceDigits(value);
+  return digits === null ? '' : digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+function editOpeningBalance(input) {
+  const original = input.value;
+  const digits = openingBalanceDigits(original);
+  if (digits === null) return;
+  const before = openingBalanceDigits(original.slice(0, input.selectionStart ?? original.length));
+  const formatted = formatOpeningBalance(original);
+  if (formatted === original) return;
+  input.value = formatted;
+  let cursor = 0, remaining = before?.length ?? digits.length;
+  while (cursor < formatted.length && remaining > 0) {
+    if (/\d/.test(formatted[cursor])) remaining--;
+    cursor++;
+  }
+  input.setSelectionRange(cursor, cursor);
+}
 function openingBalanceForm(data) {
   const date = data.date || haailToday();
   const amount = Number(data.opening ?? 0);
@@ -511,8 +538,8 @@ function openingBalanceForm(data) {
       <h3>تعديل الرصيد الافتتاحي</h3>
       <p>عهدة يوم ${esc(datefmt(date))}. اكتب المبلغ الصحيح لبداية اليوم بالدينار.</p>
       <label for="openingAmount">الرصيد الافتتاحي بالدينار</label>
-      <input id="openingAmount" name="opening" type="number"
-        min="0" max="9007199254740991" step="1" value="${amount}" required>
+      <input id="openingAmount" name="opening" type="text" inputmode="numeric" dir="ltr" style="text-align:right" oninput="editOpeningBalance(this)"
+        value="${formatOpeningBalance(amount)}" required>
       <button type="submit">حفظ تعديل الرصيد الافتتاحي</button>
     </form>
   `;
@@ -528,9 +555,10 @@ async function changeOpeningBalance(e) {
   if (form.dataset.date !== haailToday())
     return alert('تغيّر تاريخ اليوم. اضغط تحديث قبل تعديل الرصيد.');
   const value = new FormData(form).get('opening');
-  const amount = Number(value);
+  const digits = openingBalanceDigits(value);
+  const amount = digits ? Number(digits) : NaN;
 
-  if (!String(value).trim() ||
+  if (!digits ||
       !Number.isSafeInteger(amount) || amount < 0)
     return alert('اكتب مبلغاً صحيحاً');
 
@@ -546,7 +574,7 @@ async function changeOpeningBalance(e) {
       new_opening: amount
     });
     saved = true;
-    form.elements.opening.defaultValue = String(amount);
+    form.elements.opening.defaultValue = formatOpeningBalance(amount);
     await refreshAdmin();
     await refreshFund();
     alert('تم حفظ الرصيد الافتتاحي');
