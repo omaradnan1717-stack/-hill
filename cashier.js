@@ -25,13 +25,33 @@ function ensureHillCashierNav(allowed = true) {
 function cashierGroups() {
   return db.entries.filter(e=>e.cashierMatch).map(e=>e.cashierMatch);
 }
+// Match the same coverage rules as cashier-shift-guard.sql.
+function hillShiftKey(value) {
+  const v=String(value??'').trim().toLowerCase()
+    .replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/\s+/g,'').replace(/[أإآ]/g,'ا');
+  if(['1','01','اول','الاول','شفت1','الشفت1','شفتالاول','الشفتالاول','صباحي','شفتصباحي'].includes(v))return '1';
+  if(['2','02','ثاني','الثاني','شفت2','الشفت2','شفتالثاني','الشفتالثاني','مسائي','شفتمسائي'].includes(v))return '2';
+  if(['1+2','2+1','1و2','2و1','1,2','2,1','1،2','2،1','الشفتينمعا','شفتينمعا','الشفتينمعاً','شفتينمعاً','اليومالكامل','دوامكامل'].includes(v))return '1+2';
+  return v;
+}
+function hillCashierKey(value){return String(value??'').trim().replace(/\s+/g,' ').toLowerCase();}
+function hillShiftsOverlap(a,b){
+  const x=hillShiftKey(a),y=hillShiftKey(b);
+  return x==='1+2'||y==='1+2'||(x!==''&&x===y);
+}
+function hillShiftLabel(value){
+  const key=hillShiftKey(value);
+  return key==='1'?'الشفت الأول':key==='2'?'الشفت الثاني':key==='1+2'?'الشفتين معاً (اليوم الكامل)':String(value??'');
+}
 function cashierPage() {
   const isAdmin = profile?.role === 'admin';
   if (!isAdmin && profile?.role !== 'cashier' && !hillPermissions?.cashier) return;
   ensureHillCashierNav();
   clearInterval(dailyPoll);
   const rows = isAdmin ? cashierGroups().sort((a,b)=>b.date.localeCompare(a.date)) : [];
-  app.innerHTML = `<section class="panel"><h2>مطابقة الكاشير</h2><p>الكلي − الماستر − دخول الكاشير − فواتير العمال = الصافي النقدي. الحفظ يرحّل الإيرادين معاً.</p><form id="cashierForm"><div><label>اسم الكاشير</label><input name="cashier" maxlength="100" required list="cashierNames"><datalist id="cashierNames">${[...new Set(rows.map(r=>r.cashier))].map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div><div><label>التاريخ</label><input name="date" type="date" value="${haailToday()}" required></div><div><label>الشفت / رقم الوجبة</label><input name="shift" value="1" maxlength="50" required></div><div><label>المبيعات الكلية (د.ع)</label><input name="total" type="number" min="1" step="1" required></div><div><label>الماستر (د.ع)</label><input name="master" type="number" min="0" step="1" value="0" required></div><div><label>فواتير العمال (د.ع)</label><input name="workerInvoices" type="number" min="0" step="1" value="0" required></div><div><label>دخول الكاشير (د.ع)</label><input name="opening" type="number" min="0" step="1" value="0" required></div><div><label>الصافي النقدي</label><output id="cashierNet" style="display:block;padding:11px;font-weight:bold">—</output></div><button type="submit">حفظ وترحيل المطابقة</button></form><p id="cashierStatus" role="status"></p></section>${isAdmin ? `<section class="panel"><h2>المطابقات المستقلة</h2><div class="scroll"><table><thead><tr><th>التاريخ</th><th>الكاشير</th><th>الشفت</th><th>الكلي</th><th>دخول الكاشير</th><th>فواتير العمال</th><th>صافي النقدي</th><th>ماستر</th><th>إجراء</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${datefmt(r.date)}</td><td>${esc(r.cashier)}</td><td>${esc(r.shift)}</td><td>${fmt(r.total)}</td><td>${fmt(r.opening||0)}</td><td>${fmt(r.workerInvoices||0)}</td><td>${fmt(r.total-r.master-(r.opening||0)-(r.workerInvoices||0))}</td><td>${fmt(r.master)}</td><td><button class="danger" onclick="deleteCashierMatch('${esc(r.id)}')">إلغاء المطابقة</button></td></tr>`).join('')||'<tr><td colspan="9">لا توجد مطابقات</td></tr>'}</tbody></table></div><p class="notice">كل كاشير مستقل. عند وجود أكثر من وجبة لنفس الكاشير في اليوم، استخدم رقم شفت مختلفاً. لا تسجّل هذه المبيعات مرة ثانية يدوياً بالإيرادات. الإلغاء يحذف إيرادي المطابقة معاً.</p></section>` : ''}`;
+  app.innerHTML = `<section class="panel"><h2>مطابقة الكاشير</h2><p>الكلي − الماستر − دخول الكاشير − فواتير العمال = الصافي النقدي. الحفظ يرحّل الإيرادين معاً.</p><form id="cashierForm"><div><label>اسم الكاشير</label><input name="cashier" maxlength="100" required list="cashierNames"><datalist id="cashierNames">${[...new Set(rows.map(r=>r.cashier))].map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div><div><label>التاريخ</label><input name="date" type="date" value="${haailToday()}" required></div><div><label for="hillShiftChoice">الشفت / رقم الوجبة</label><select id="hillShiftChoice" name="shift" required><option value="1">الشفت الأول</option><option value="2">الشفت الثاني</option><option value="1+2">الشفتين معاً (اليوم الكامل)</option></select><small>للشفتين معاً، أدخل مجموع المبيعات والماستر ودخول الكاشير وفواتير العمال مرة واحدة.</small></div><div><label>المبيعات الكلية (د.ع)</label><input name="total" type="number" min="1" step="1" required></div><div><label>الماستر (د.ع)</label><input name="master" type="number" min="0" step="1" value="0" required></div><div><label>فواتير العمال (د.ع)</label><input name="workerInvoices" type="number" min="0" step="1" value="0" required></div><div><label>دخول الكاشير (د.ع)</label><input name="opening" type="number" min="0" step="1" value="0" required></div><div><label>الصافي النقدي</label><output id="cashierNet" style="display:block;padding:11px;font-weight:bold">—</output></div><button type="submit">حفظ وترحيل المطابقة</button></form><p id="cashierStatus" role="status"></p></section>${isAdmin ? `<section class="panel"><h2>المطابقات المستقلة</h2><div class="scroll"><table><thead><tr><th>التاريخ</th><th>الكاشير</th><th>الشفت</th><th>الكلي</th><th>دخول الكاشير</th><th>فواتير العمال</th><th>صافي النقدي</th><th>ماستر</th><th>إجراء</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${datefmt(r.date)}</td><td>${esc(r.cashier)}</td><td>${esc(hillShiftLabel(r.shift))}</td><td>${fmt(r.total)}</td><td>${fmt(r.opening||0)}</td><td>${fmt(r.workerInvoices||0)}</td><td>${fmt(r.total-r.master-(r.opening||0)-(r.workerInvoices||0))}</td><td>${fmt(r.master)}</td><td><button class="danger" onclick="deleteCashierMatch('${esc(r.id)}')">إلغاء المطابقة</button></td></tr>`).join('')||'<tr><td colspan="9">لا توجد مطابقات</td></tr>'}</tbody></table></div><p class="notice">كل كاشير مستقل. إذا استلم الكاشير الشفتين، سجّل مطابقة واحدة للشفتين معاً. لا تجمع الشفتين إذا سبق تسجيل أحدهما. لا تسجّل هذه المبيعات مرة ثانية يدوياً بالإيرادات. الإلغاء يحذف إيرادي المطابقة معاً.</p></section>` : ''}`;
   const form=document.getElementById('cashierForm');
   form.oninput=()=>{const t=Number(form.elements.total.value),m=Number(form.elements.master.value),o=Number(form.elements.opening.value),w=Number(form.elements.workerInvoices.value);document.getElementById('cashierNet').textContent=Number.isSafeInteger(t)&&Number.isSafeInteger(m)&&Number.isSafeInteger(o)&&o>=0&&m>=0&&Number.isSafeInteger(w)&&w>=0&&t-m-o>=w?fmt(t-m-o-w):'تحقق من المبالغ';};
   mountMasterReceipts(form);
@@ -40,25 +60,30 @@ function cashierPage() {
   form.onsubmit=async ev=>{
     ev.preventDefault();
     const f=new FormData(form),cashier=String(f.get('cashier')).trim().replace(/\s+/g,' '),shift=String(f.get('shift')).trim(),date=f.get('date'),total=Number(f.get('total')),master=Number(f.get('master')),opening=Number(f.get('opening')),workerInvoices=Number(f.get('workerInvoices'));
-    if(!cashier||!shift||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isSafeInteger(total)||total<=0||!Number.isSafeInteger(master)||master<0||master>total||!Number.isSafeInteger(opening)||opening<0||opening>total-master||!Number.isSafeInteger(workerInvoices)||workerInvoices<0||workerInvoices>total-master-opening)return alert('تحقق من الاسم والتاريخ والمبالغ؛ مجموع الماستر ودخول الكاشير وفواتير العمال لا يتجاوز الكلي');
+    if(!cashier||!['1','2','1+2'].includes(shift)||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isSafeInteger(total)||total<=0||!Number.isSafeInteger(master)||master<0||master>total||!Number.isSafeInteger(opening)||opening<0||opening>total-master||!Number.isSafeInteger(workerInvoices)||workerInvoices<0||workerInvoices>total-master-opening)return alert('تحقق من الاسم والتاريخ والمبالغ؛ مجموع الماستر ودخول الكاشير وفواتير العمال لا يتجاوز الكلي');
     if(total-opening-workerInvoices===0)return alert('الصافي والماستر صفر؛ لا يوجد إيراد لترحيله');
+    if(shift==='1+2'&&!confirm('حفظ مطابقة الشفتين معاً؟ تأكد أن المبالغ مجموع الشفتين ولم تُرحّل أي مطابقة منهما سابقاً.'))return;
     const status=document.getElementById('cashierStatus');
     if(form.dataset.sending==='yes')return;
     form.dataset.sending='yes';
     busy(true);
     try {
+      if(shift==='1+2'){
+        const ready=await api('/rest/v1/rpc/haail_cashier_combined_ready',{});
+        if(ready!==true)throw Error('لم تُفعّل حماية مطابقة الشفتين في قاعدة البيانات بعد؛ لم يُحفظ شيء');
+      }
       if (!isAdmin) {
         await api(workerInvoices ? '/rest/v1/rpc/haail_cashier_submit_invoices' : '/rest/v1/rpc/haail_cashier_submit', {cashier,shift,match_date:date,total,master,opening,...(workerInvoices?{worker_invoices:workerInvoices}:{})});
         form.reset();
         form.oninput();
-        status.textContent='تم حفظ مطابقة '+datefmt(date)+' — شفت '+shift+' ✅ | الكلي '+fmt(total)+' | دخول الكاشير '+fmt(opening)+' | فواتير العمال '+fmt(workerInvoices)+' | صافي النقدي '+fmt(total-master-opening-workerInvoices)+' | ماستر '+fmt(master);
+        status.textContent='تم حفظ مطابقة '+datefmt(date)+' — '+hillShiftLabel(shift)+' ✅ | الكلي '+fmt(total)+' | دخول الكاشير '+fmt(opening)+' | فواتير العمال '+fmt(workerInvoices)+' | صافي النقدي '+fmt(total-master-opening-workerInvoices)+' | ماستر '+fmt(master);
         updateReview(date);
         return;
       }
       await refreshAdmin();
-      if(cashierGroups().some(r=>r.date===date&&String(r.cashier).trim().replace(/\s+/g,' ').toLocaleLowerCase()===cashier.toLocaleLowerCase()&&String(r.shift).trim()===shift))throw Error('هذه المطابقة مرحّلة سابقاً لنفس الكاشير والتاريخ والشفت');
+      if(cashierGroups().some(r=>r.date===date&&hillCashierKey(r.cashier)===hillCashierKey(cashier)&&hillShiftsOverlap(r.shift,shift)))throw Error('توجد مطابقة متداخلة لنفس الكاشير والتاريخ؛ راجع المطابقات المحفوظة أولاً');
       const match={id:id(),cashier,shift,date,total,master,opening,workerInvoices}, next=structuredClone(db),created=Date.now();
-      const newRows=[{amount:total-master-opening-workerInvoices,method:'نقدي'},{amount:master,method:'ماستر كارد'}].filter(e=>e.amount>0).map(e=>({...e,id:id(),type:'income',created,date,category:'مبيعات الكاشير',note:'مطابقة '+cashier+' — شفت '+shift+' — دخول الكاشير '+opening+' — فواتير العمال '+workerInvoices,cashierMatchId:match.id}));
+      const newRows=[{amount:total-master-opening-workerInvoices,method:'نقدي'},{amount:master,method:'ماستر كارد'}].filter(e=>e.amount>0).map(e=>({...e,id:id(),type:'income',created,date,category:'مبيعات الكاشير',note:'مطابقة '+cashier+' — '+hillShiftLabel(shift)+' — دخول الكاشير '+opening+' — فواتير العمال '+workerInvoices,cashierMatchId:match.id}));
       newRows[0].cashierMatch=match;
       next.entries.push(...newRows);
       const newRevision=await api('/rest/v1/rpc/haail_save',{body:next,expected:revision});
@@ -156,7 +181,7 @@ function mountCashierRevenueReview(form) {
   const box = document.createElement('section');
   box.className = 'panel';
   box.innerHTML = `<h2>خلاصة مطابقة الكاشير</h2>
-    <p class="muted">للاطلاع فقط. المبيعات الكلية هي المدخل الأصلي؛ الإيراد المرحّل = المبيعات الكلية − دخول الكاشير − فواتير العمال. كل شفت بسطر مستقل من مطابقات حسابك.</p>
+    <p class="muted">للاطلاع فقط. المبيعات الكلية هي المدخل الأصلي؛ الإيراد المرحّل = المبيعات الكلية − دخول الكاشير − فواتير العمال. كل مطابقة بسطر مستقل من حسابك؛ الشفتان معاً تظهران بسطر واحد.</p>
     <div class="actions">
       <label>الشهر <input type="month" data-review-month min="0001-01" max="9999-12"></label>
       <button type="button" data-review-refresh>تحديث الجدول</button>
@@ -208,7 +233,7 @@ function mountCashierRevenueReview(form) {
         if(!matches.length)return '<tr>'+dayCell+'<td colspan="9">ماكو مطابقة</td></tr>';
         return matches.map(row=>{
           const matchOk=Number(row.gross)===Number(row.opening)+Number(row.workerInvoices)+Number(row.cash)+Number(row.master) && Number(row.master)===Number(row.savedMaster);
-          return '<tr>'+dayCell+'<td>'+esc(row.cashier)+'</td><td>'+esc(row.shift)+'</td>'+
+          return '<tr>'+dayCell+'<td>'+esc(row.cashier)+'</td><td>'+esc(hillShiftLabel(row.shift))+'</td>'+
           ['gross','opening','workerInvoices','cash','master'].map(k=>'<td>'+fmt(row[k])+'</td>').join('')+
           '<td>'+fmt(Number(row.cash)+Number(row.master))+'</td><td>'+(matchOk?'مطابق':'فرق يحتاج مراجعة المدير')+'</td></tr>';
         }).join('');
