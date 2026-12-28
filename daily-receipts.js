@@ -59,10 +59,11 @@
     if(!confirm((kind==='credit'?'ترحيل آجل للمكتب: ':'خصم نقدي: ')+fmt(amount)+'؟'))return;
     sending=true;busy(true);let committed=false;
     try{
-      const request_id=crypto.randomUUID(),path=session.user.id+'/'+request_id+'.'+types[mime];
+      const prepared=typeof haailPrepareReceiptImage==='function'?await haailPrepareReceiptImage(file,mime):{body:file,mime,size:file.size};
+      const request_id=crypto.randomUUID(),path=session.user.id+'/'+request_id+'.'+types[prepared.mime];
       // Storage may leave an unlinked object on failure; no accounting entry is created until RPC commits.
-      await storage('object/'+bucket+'/'+path,{method:'POST',headers:{'Content-Type':mime,'x-upsert':'false'},body:file});
-      const body={request_id,receipt_date:date,payment_kind:kind,party_id:kind==='credit'?f.get('receipt_party'):null,amount,item:f.get('item'),details:f.get('details'),object_path:path,original_name:file.name,mime_type:mime,size_bytes:file.size};
+      await storage('object/'+bucket+'/'+path,{method:'POST',headers:{'Content-Type':prepared.mime,'x-upsert':'false'},body:prepared.body});
+      const body={request_id,receipt_date:date,payment_kind:kind,party_id:kind==='credit'?f.get('receipt_party'):null,amount,item:f.get('item'),details:f.get('details'),object_path:path,original_name:file.name,mime_type:prepared.mime,size_bytes:prepared.size};
       sessionStorage.setItem(pendingKey(),JSON.stringify(body));
       await commitPending();committed=true;
       if(profile.role==='admin')await refreshAdmin();
